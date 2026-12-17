@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Robot Control</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;
+       display:flex;flex-direction:column;align-items:center;padding:16px;
+       -webkit-user-select:none;user-select:none}
+  h1{font-size:20px;margin:8px 0}
+  #status{margin:8px 0 16px;min-height:1.2em;color:#8c8}
+  #status.error{color:#e66}
+  .pad{display:grid;grid-template-columns:repeat(3,92px);grid-template-rows:repeat(3,92px);gap:10px}
+  button{border:0;border-radius:14px;background:#2a3b55;color:#fff;font-size:30px;touch-action:none}
+  button.active{background:#3d7be0}
+  #stop{background:#a33}
+  .speed{margin-top:22px;width:min(320px,90vw)}
+  input[type=range]{width:100%}
+  p.hint{color:#777;font-size:13px}
+</style>
+</head>
+<body>
+<h1>Robot Control</h1>
+<div id="status">ready</div>
+
+<div class="pad">
+  <span></span><button data-cmd="forward">&#9650;</button><span></span>
+  <button data-cmd="left">&#9664;</button>
+  <button id="stop" data-cmd="stop">&#9632;</button>
+  <button data-cmd="right">&#9654;</button>
+  <span></span><button data-cmd="backward">&#9660;</button><span></span>
+</div>
+
+<div class="speed">
+  Speed: <b id="speedValue">60</b>%
+  <input id="speed" type="range" min="0" max="100" value="60">
+</div>
+<p class="hint">Hold a button to move. Arrow keys / WASD also work, space stops.</p>
+
+<script>
+const statusEl = document.getElementById("status");
+const speedEl = document.getElementById("speed");
+const speedValueEl = document.getElementById("speedValue");
+let current = "stop";
+let heartbeat = null;
+
+async function send(command) {
+  try {
+    const r = await fetch("/api/move", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({command: command, speed: Number(speedEl.value)})
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "error");
+    statusEl.className = "";
+    statusEl.textContent = j.command + " @ " + j.speed + "%";
+  } catch (e) {
+    statusEl.className = "error";
+    statusEl.textContent = e.message === "robot unreachable" ? "robot unreachable" : "connection lost";
+  }
+}
+
+function start(command) {
+  current = command;
+  send(command);
+  clearInterval(heartbeat);
+  if (command !== "stop") {
+    heartbeat = setInterval(() => send(current), 500);  // keeps the robot's 3 s watchdog fed
+  }
+}
+
+function release() {
+  clearInterval(heartbeat);
+  current = "stop";
+  send("stop");
+  document.querySelectorAll("button").forEach(b => b.classList.remove("active"));
+}
+
+document.querySelectorAll("button").forEach(b => {
+  const command = b.dataset.cmd;
+  b.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    b.classList.add("active");
+    start(command);
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => b.addEventListener(ev, release));
+});
+
+speedEl.addEventListener("input", () => { speedValueEl.textContent = speedEl.value; });
+
+const keys = {
+  ArrowUp: "forward", w: "forward",
+  ArrowDown: "backward", s: "backward",
+  ArrowLeft: "left", a: "left",
+  ArrowRight: "right", d: "right",
+  " ": "stop"
+};
+document.addEventListener("keydown", e => {
+  const command = keys[e.key];
+  if (!command || e.repeat) return;
+  e.preventDefault();
+  start(command);
+});
+document.addEventListener("keyup", e => { if (keys[e.key]) release(); });
+window.addEventListener("blur", release);
+</script>
+</body>
+</html>
