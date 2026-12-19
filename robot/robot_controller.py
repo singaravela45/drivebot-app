@@ -2,12 +2,13 @@
 """
 Robot controller - runs on the Raspberry Pi 4.
 
-Receives movement commands over HTTP and drives two DC motors through an L298N:
+Receives movement commands over HTTP and drives the motors through an L298N:
 
-    POST /move   {"command": "forward|backward|left|right|stop", "speed": 0-100}
+    POST /move   {"command": "forward|backward|left|right|stop"}
 
-Motors stop automatically if no command arrives for 3 seconds.
-Needs: python3, libgpiod 2.x Python bindings, hardware PWM overlay, root.
+The L298N enable pins (ENA, ENB) stay on their jumpers, so the motors run at
+full speed. Motors stop automatically if no command arrives for 3 seconds.
+Needs: python3, libgpiod 2.x Python bindings, access to /dev/gpiochip0.
 """
 
 import json
@@ -34,13 +35,6 @@ PIN_IN2 = 27   # left motor  B
 PIN_IN3 = 22   # right motor A
 PIN_IN4 = 23   # right motor B
 
-# Hardware PWM for ENA / ENB
-# Requires: dtoverlay=pwm-2chan,pin=18,func=2,pin2=19,func2=2
-PWM_CHIP = "/sys/class/pwm/pwmchip0"
-PWM_CH_LEFT = 0    # GPIO18 -> ENA
-PWM_CH_RIGHT = 1   # GPIO19 -> ENB
-PWM_PERIOD_NS = 1_000_000  # 1 kHz
-
 # If a motor spins the wrong way, flip its flag instead of rewiring
 INVERT_LEFT = False
 INVERT_RIGHT = False
@@ -50,13 +44,8 @@ INVERT_RIGHT = False
 # ----------------------------------------------------------------------------
 
 
-def _write(path, value):
-    with open(path, "w") as f:
-        f.write(str(value))
-
-
 class Motors:
-    """L298N: libgpiod for IN1..IN4, sysfs hardware PWM for ENA/ENB."""
+    """L298N direction control: libgpiod for IN1..IN4."""
 
     def __init__(self):
         self._pins = [PIN_IN1, PIN_IN2, PIN_IN3, PIN_IN4]
@@ -70,32 +59,12 @@ class Motors:
                 )
             },
         )
-        for ch in (PWM_CH_LEFT, PWM_CH_RIGHT):
-            self._pwm_setup(ch)
 
-    def _pwm_file(self, ch, name):
-        return f"{PWM_CHIP}/pwm{ch}/{name}"
-
-    def _pwm_setup(self, ch):
-        if not os.path.isdir(f"{PWM_CHIP}/pwm{ch}"):
-            _write(f"{PWM_CHIP}/export", ch)
-            for _ in range(100):  # wait for the sysfs files to appear
-                if os.access(self._pwm_file(ch, "enable"), os.W_OK):
-                    break
-                time.sleep(0.02)
-        _write(self._pwm_file(ch, "duty_cycle"), 0)
-        _write(self._pwm_file(ch, "period"), PWM_PERIOD_NS)
-        _write(self._pwm_file(ch, "enable"), 1)
-
-    def _set_duty(self, ch, percent):
-        duty = int(PWM_PERIOD_NS * max(0, min(100, percent)) / 100)
-        _write(self._pwm_file(ch, "duty_cycle"), duty)
-
-    def set_motor(self, side, direction, speed):
+    def set_motor(self, side, direction):
         if side == "left":
-            a, b, ch = PIN_IN1, PIN_IN2, PWM_CH_LEFT
+            a, b = PIN_IN1, PIN_IN2
         else:
-            a, b, ch = PIN_IN3, PIN_IN4, PWM_CH_RIGHT
+            a, b = PIN_IN3, PIN_IN4
 
         on, off = Value.ACTIVE, Value.INACTIVE
         if direction == "forward":
@@ -104,17 +73,9 @@ class Motors:
             self._state[a], self._state[b] = off, on
         else:
             self._state[a], self._state[b] = off, off
-            speed = 0
         self._req.set_values(self._state)
-        self._set_duty(ch, speed)
 
     def close(self):
-        for ch in (PWM_CH_LEFT, PWM_CH_RIGHT):
-            try:
-                self._set_duty(ch, 0)
-                _write(self._pwm_file(ch, "enable"), 0)
-            except OSError:
-                pass
         self._req.set_values({p: Value.INACTIVE for p in self._pins})
         self._req.release()
 
@@ -144,7 +105,6 @@ class Robot:
         self.motors = motors
         self.lock = threading.Lock()
         self.command = "stop"
-        self.speed = 60
         self.last_cmd_time = time.monotonic()
         self._running = True
         self._drive()
@@ -152,23 +112,19 @@ class Robot:
 
     def _drive(self):
         left, right = MOVES[self.command]
-        self.motors.set_motor("left", _invert(left, INVERT_LEFT), self.speed)
-        self.motors.set_motor("right", _invert(right, INVERT_RIGHT), self.speed)
+        self.motors.set_motor("left", _invert(left, INVERT_LEFT))
+        self.motors.set_motor("right", _invert(right, INVERT_RIGHT))
 
-    def handle(self, command, speed=None):
+    def handle(self, command):
         if command not in MOVES:
             raise ValueError(f"unknown command: {command}")
         with self.lock:
             changed = command != self.command
-            if speed is not None:
-                speed = max(0, min(100, int(speed)))
-                changed = changed or speed != self.speed
-                self.speed = speed
             self.command = command
             self.last_cmd_time = time.monotonic()
             if changed:  # repeated identical commands only refresh the watchdog
                 self._drive()
-            return {"command": self.command, "speed": self.speed}
+            return {"command": self.command}
 
     def _watchdog(self):
         while self._running:
@@ -209,7 +165,7 @@ def make_handler(robot):
             try:
                 length = int(self.headers.get("Content-Length", 0))
                 data = json.loads(self.rfile.read(length) or b"{}")
-                self._json(200, robot.handle(data.get("command", "stop"), data.get("speed")))
+                self._json(200, robot.handle(data.get("command", "stop")))
             except (ValueError, TypeError, AttributeError) as e:
                 self._json(400, {"error": str(e)})
 

@@ -3,7 +3,7 @@
 Robot web control - runs on the Raspberry Pi next to the robot controller.
 
 Serves the control page and forwards movement commands to the robot controller
-(robot/robot_server.py, default 127.0.0.1:5000).
+(robot/robot_controller.py, default 127.0.0.1:5000).
 Anyone on the same network can open  http://<pi-ip>:8080
 
 Usage:
@@ -57,8 +57,6 @@ def make_handler(robot_url):
         def do_GET(self):
             if self.path in ("/", "/index.html"):
                 self._send(200, load_page(), "text/html; charset=utf-8")
-            elif self.path == "/api/status":
-                self._forward("GET", "/status")
             else:
                 self._json(404, {"error": "not found"})
 

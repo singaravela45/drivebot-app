@@ -15,8 +15,6 @@
   button{border:0;border-radius:14px;background:#2a3b55;color:#fff;font-size:30px;touch-action:none}
   button.active{background:#3d7be0}
   #stop{background:#a33}
-  .speed{margin-top:22px;width:min(320px,90vw)}
-  input[type=range]{width:100%}
   p.hint{color:#777;font-size:13px}
 </style>
 </head>
@@ -32,16 +30,10 @@
   <span></span><button data-cmd="backward">&#9660;</button><span></span>
 </div>
 
-<div class="speed">
-  Speed: <b id="speedValue">60</b>%
-  <input id="speed" type="range" min="0" max="100" value="60">
-</div>
 <p class="hint">Hold a button to move. Arrow keys / WASD also work, space stops.</p>
 
 <script>
 const statusEl = document.getElementById("status");
-const speedEl = document.getElementById("speed");
-const speedValueEl = document.getElementById("speedValue");
 let current = "stop";
 let heartbeat = null;
 
@@ -50,12 +42,12 @@ async function send(command) {
     const r = await fetch("/api/move", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({command: command, speed: Number(speedEl.value)})
+      body: JSON.stringify({command: command})
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "error");
     statusEl.className = "";
-    statusEl.textContent = j.command + " @ " + j.speed + "%";
+    statusEl.textContent = j.command;
   } catch (e) {
     statusEl.className = "error";
     statusEl.textContent = e.message === "robot unreachable" ? "robot unreachable" : "connection lost";
@@ -87,8 +79,6 @@ document.querySelectorAll("button").forEach(b => {
   });
   ["pointerup", "pointercancel", "pointerleave"].forEach(ev => b.addEventListener(ev, release));
 });
-
-speedEl.addEventListener("input", () => { speedValueEl.textContent = speedEl.value; });
 
 const keys = {
   ArrowUp: "forward", w: "forward",
