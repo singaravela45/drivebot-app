@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot dashboard</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:12px;background:#111;color:#eee;font:15px/1.4 system-ui,sans-serif}
+h1{font-size:19px;margin:0}
+h2{font-size:16px;font-weight:500;margin:14px 0 10px}
+.card{background:#1c1c1c;border:1px solid #3a3a3a;border-radius:12px;padding:16px}
+main{max-width:780px;margin:auto}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.layout{display:grid;grid-template-columns:1fr 236px;gap:16px;align-items:start}
+/* phone: camera, then driving controls, then the rest */
+@media(max-width:640px){
+  .layout{display:flex;flex-direction:column;align-items:stretch;gap:0}
+  .layout section{display:contents}
+  .layout section>*{order:3}
+  .layout section>:nth-child(-n+2){order:1}
+  .layout aside{order:2;margin-top:12px}
+}
+aside.card{padding:10px}
+hr{border:0;border-top:1px solid #3a3a3a;margin:16px 0 0}
+button{font:inherit;color:#eee;background:transparent;border:1px solid #555;border-radius:20px;padding:7px 16px;cursor:pointer}
+button:disabled{opacity:.4}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pills button.active{border-color:#1a84e8}
+.video{aspect-ratio:4/3;max-width:100%;background:#111820;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#aaa}
+.video img{width:100%;height:100%;object-fit:contain}
+[hidden]{display:none!important}
+.pad{display:grid;grid-template-columns:repeat(3,66px);grid-template-rows:repeat(3,66px);gap:7px;justify-content:center}
+.pad button{border:0;border-radius:12px;background:#334155;font-size:30px;padding:0;touch-action:none;user-select:none;-webkit-user-select:none}
+.pad button.active{background:#1a84e8}
+.pad .stop{background:#b91c1c}
+#speed{width:100%}
+#speed-text{color:#06b6d4}
+#emergency{width:100%;margin-top:14px;border:0;background:#f94144}
+#emergency.active{background:#f59e0b;color:#000}
+.status{list-style:none;padding:0;margin:0 0 10px}
+.status li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0}
+.badge{border-radius:12px;padding:2px 10px;font-size:13px;background:#333;text-align:right}
+.badge.ok{background:#14321f;color:#22c55e}
+.badge.error,.badge.blocked{background:#3b1717;color:#f87171}
+.badge.offline,.badge.unguarded,.badge.busy{background:#3a2e10;color:#fbbf24}
+.badge.unverified{background:#172c40;color:#60a5fa}
+.small{font-size:13px;color:#999}
+.banner{background:#3a2e10;color:#fbbf24;border-radius:8px;padding:8px 12px}
+.login{max-width:320px;margin:10vh auto}
+label{display:block;margin:10px 0}
+input:not([type=range]):not([type=checkbox]){display:block;width:100%;margin-top:4px;padding:8px;border-radius:8px;border:1px solid #555;background:#111;color:#eee;font:inherit}
+.primary{background:#1a84e8;border-color:#1a84e8}
+.message{color:#fbbf24;min-height:1.4em}
+dialog{width:min(440px,94vw);background:#1c1c1c;color:#eee;border:1px solid #555;border-radius:12px}
+</style>
+</head>
+<body>
+<form id="login" class="card login" hidden>
+  <h1>Robot login</h1>
+  <label>Username <input name="username" autocomplete="username" required></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary">Log in</button>
+  <p id="login-message" class="message"></p>
+</form>
+
+<main class="card" hidden>
+  <header>
+    <h1>Robot dashboard</h1>
+    <nav><button id="open-settings">Settings</button> <button id="logout">Log out</button></nav>
+  </header>
+  <p id="banner" class="banner" hidden></p>
+
+  <div class="layout">
+    <section>
+      <h2>Live camera</h2>
+      <div class="video">
+        <img id="stream" alt="Live camera" hidden>
+        <span id="no-video">Camera not detected</span>
+      </div>
+
+      <h2>Camera servo</h2>
+      <div class="pills">
+        <button data-servo="left">&#8249; Left</button>
+        <button data-servo="center">Center</button>
+        <button data-servo="right">Right &#8250;</button>
+      </div>
+
+      <hr>
+      <h2>Safety &amp; alerts</h2>
+      <ul id="alerts" class="status"></ul>
+    </section>
+
+    <aside class="card">
+      <h2>Device controls</h2>
+      <div class="pad">
+        <span></span><button data-cmd="forward" aria-label="Forward">&#8593;</button><span></span>
+        <button data-cmd="left" aria-label="Left">&#8592;</button>
+        <button data-cmd="stop" class="stop" aria-label="Stop">&#9632;</button>
+        <button data-cmd="right" aria-label="Right">&#8594;</button>
+        <span></span><button data-cmd="backward" aria-label="Backward">&#8595;</button><span></span>
+      </div>
+      <hr>
+      <div class="row"><h2>Speed</h2><strong id="speed-text">100%</strong></div>
+      <input id="speed" type="range" min="0" max="100" step="5" value="100" aria-label="Speed">
+      <div class="row small"><span>0%</span><span>100%</span></div>
+      <button id="emergency" class="danger">Emergency stop</button>
+    </aside>
+  </div>
+
+  <hr>
+  <h2>Hardware status</h2>
+  <ul id="hardware" class="status"></ul>
+  <div class="pills">
+    <button data-test="motors">Test motors</button>
+    <button data-test="servo">Test servo</button>
+  </div>
+  <p class="small">Lift the wheels off the ground before testing the motors.</p>
+</main>
+
+<dialog id="settings">
+  <div class="row"><h1>Settings</h1><button id="close-settings">Close</button></div>
+  <p id="message" class="message"></p>
+
+  <form id="general">
+    <h2>Email alerts</h2>
+    <label>Sender Gmail <input name="sender_email" type="email"></label>
+    <label>Gmail app password <input name="email_password" type="password" autocomplete="off"></label>
+    <label>Send alerts to <input name="receiver_email" type="email"></label>
+    <h2>Obstacle stop</h2>
+    <label>Stop distance (cm) <input name="stop_distance_cm" type="number" min="5" max="200" required></label>
+    <label class="check"><input name="require_sensor" type="checkbox"> Block forward when the sensor is offline</label>
+    <button class="primary">Save</button>
+  </form>
+
+  <hr>
+  <form id="face">
+    <h2>Known faces</h2>
+    <label>Name <input name="name" required pattern="[A-Za-z][A-Za-z ]*" maxlength="40"></label>
+    <label>Photo <input name="photo" type="file" accept="image/jpeg,image/png,image/bmp" required></label>
+    <button class="primary">Upload</button>
+    <ul id="faces" class="status"></ul>
+  </form>
+
+  <hr>
+  <form id="account">
+    <h2>Login</h2>
+    <label>Username <input name="username" required></label>
+    <label>Current password <input name="current_password" type="password" required></label>
+    <label>New password <input name="new_password" type="password" minlength="5" required></label>
+    <button class="primary">Change login</button>
+  </form>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+const settings = $("settings");
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-Survbot": "1"},
+    body: body instanceof Blob ? body : JSON.stringify(body)
+  };
+  const r = await fetch(path, options);
+  if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("login required"); }
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+
+function banner(text) {
+  $("banner").textContent = text;
+  $("banner").hidden = !text;
+}
+
+// ---- status, refreshed every second ----
+function list(element, items) {
+  element.replaceChildren(...items.map(item => {
+    const li = document.createElement("li");
+    const badge = document.createElement("span");
+    badge.className = "badge " + item.state;
+    badge.textContent = item.text;
+    li.append(item.label, badge);
+    return li;
+  }));
+}
+
+let emergency = false;
+let retryStream = 0;
+
+let timer = null;
+
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    const s = await api("/api/status");
+    showDashboard();
+    list($("alerts"), s.alerts);
+    list($("hardware"), s.hardware);
+    emergency = s.emergency;
+    $("emergency").textContent = emergency ? "Reset emergency stop" : "Emergency stop";
+    $("emergency").classList.toggle("active", emergency);
+    document.querySelectorAll("[data-servo]").forEach(
+      b => b.classList.toggle("active", b.dataset.servo === s.servo));
+    showCamera(s.hardware[0].state === "ok");
+    banner(s.default_login ? "You are using admin / admin. Change it in Settings." : "");
+  } catch (err) {
+    if (err.message === "login required") return;
+    banner("Connection to the robot lost.");
+  }
+  timer = setTimeout(refresh, 1000);
+}
+
+function showCamera(connected) {
+  const img = $("stream");
+  if (!connected) {
+    img.removeAttribute("src");
+  } else if (!img.getAttribute("src") || Date.now() > retryStream && retryStream) {
+    retryStream = 0;
+    img.src = "/stream?t=" + Date.now();
+  }
+  img.hidden = !connected;
+  $("no-video").hidden = connected;
+}
+$("stream").onerror = () => { retryStream = Date.now() + 2000; };
+
+// ---- driving: hold a button or key ----
+let heartbeat = null;
+let driving = false;
+
+function drive(command) {
+  clearInterval(heartbeat);
+  driving = command !== "stop";
+  document.querySelectorAll("[data-cmd]").forEach(
+    b => b.classList.toggle("active", driving && b.dataset.cmd === command));
+  const send = () => api("/api/move", {command}).catch(() => {});
+  send();
+  if (driving) heartbeat = setInterval(send, 400);
+}
+const release = () => { if (driving) drive("stop"); };
+
+document.querySelectorAll("[data-cmd]").forEach(b => {
+  b.addEventListener("pointerdown", e => { e.preventDefault(); drive(b.dataset.cmd); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => b.addEventListener(ev, release));
+});
+
+const keys = {ArrowUp: "forward", w: "forward", ArrowDown: "backward", s: "backward",
+              ArrowLeft: "left", a: "left", ArrowRight: "right", d: "right", " ": "stop"};
+document.addEventListener("keydown", e => {
+  if (settings.open || document.querySelector("main").hidden || !keys[e.key]) return;
+  e.preventDefault();
+  if (!e.repeat) drive(keys[e.key]);
+});
+document.addEventListener("keyup", e => { if (!settings.open && keys[e.key]) release(); });
+window.addEventListener("blur", release);
+
+$("speed").oninput = e => { $("speed-text").textContent = e.target.value + "%"; };
+$("speed").onchange = e => {
+  api("/api/speed", {speed: Number(e.target.value)}).catch(err => banner(err.message));
+  e.target.blur();   // so that the arrow keys drive again
+};
+$("emergency").onclick = () =>
+  api("/api/emergency", {active: !emergency}).catch(err => banner(err.message));
+document.querySelectorAll("[data-servo]").forEach(b => {
+  b.onclick = () => api("/api/servo", {position: b.dataset.servo}).catch(err => banner(err.message));
+});
+document.querySelectorAll("[data-test]").forEach(b => {
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await api("/api/test", {device: b.dataset.test}); }
+    catch (err) { banner(err.message); }
+    b.disabled = false;
+  };
+});
+$("logout").onclick = async () => { await api("/api/logout", {}); showLogin(); };
+
+// ---- settings ----
+const say = text => { $("message").textContent = text; settings.scrollTop = 0; };
+
+async function loadFaces() {
+  const faces = await api("/api/faces");
+  $("faces").replaceChildren(...faces.map(face => {
+    const li = document.createElement("li");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.onclick = () => api("/api/faces/delete", {file: face.file})
+      .then(loadFaces).catch(err => say(err.message));
+    li.append(`${face.name} (${face.file})`, remove);
+    return li;
+  }));
+}
+
+$("open-settings").onclick = async () => {
+  release();
+  const s = await api("/api/settings");
+  const f = $("general").elements;
+  for (const key of ["sender_email", "receiver_email", "stop_distance_cm"]) f[key].value = s[key];
+  f.require_sensor.checked = s.require_sensor;
+  f.email_password.value = "";
+  f.email_password.placeholder = s.email_password_set ? "Saved. Leave empty to keep it" : "";
+  $("account").elements.username.value = s.username;
+  say("");
+  await loadFaces();
+  settings.showModal();
+};
+$("close-settings").onclick = () => settings.close();
+
+$("general").onsubmit = async e => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  data.require_sensor = e.target.elements.require_sensor.checked;
+  try { await api("/api/settings", data); say("Saved."); }
+  catch (err) { say(err.message); }
+};
+$("face").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    await api("/api/faces?name=" + encodeURIComponent(f.name.value), f.photo.files[0]);
+    f.photo.value = "";
+    say("Photo added.");
+    await loadFaces();
+  } catch (err) { say(err.message); }
+};
+$("account").onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await api("/api/account", Object.fromEntries(new FormData(e.target)));
+    showLogin();
+  } catch (err) { say(err.message); }
+};
+
+// ---- login ----
+function showLogin() {
+  clearTimeout(timer);
+  clearInterval(heartbeat);
+  driving = false;
+  settings.close();
+  showCamera(false);
+  document.querySelector("main").hidden = true;
+  $("login").hidden = false;
+}
+function showDashboard() {
+  $("login").hidden = true;
+  document.querySelector("main").hidden = false;
+}
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  try {
+    await api("/api/login", Object.fromEntries(new FormData(e.target)));
+    e.target.reset();
+    $("login-message").textContent = "";
+    refresh();
+  } catch (err) { $("login-message").textContent = err.message; }
+};
+
+showLogin();
+refresh();
+</script>
+</body>
+</html>
